@@ -1,0 +1,31 @@
+dataset: FD001
+data:
+  train_path: data/raw/train_FD001.txt
+  test_path: data/raw/test_FD001.txt
+  rul_path: data/raw/RUL_FD001.txt
+  processed_dir: data/processed/FD001
+features:
+  target: rul_capped
+  rul_cap: 125
+  window_sizes: [5, 10]
+  ewm_span: 10
+  n_features: 123
+  constant_sensors:
+    - sensor_1
+    - sensor_5
+    - sensor_10
+    - sensor_16
+    - sensor_18
+    - sensor_19
+model:
+  name: HistGradientBoostingRegressor
+  random_state: 42
+  params:
+    max_iter: 500
+    max_depth: 8
+    learning_rate: 0.02
+    min_samples_leaf: 20
+artifacts:
+  pipeline_path: artifacts/final_pipeline.joblib
+  feature_columns_path: artifacts/feature_columns.json
+  model_config_path: artifacts/model_config.json

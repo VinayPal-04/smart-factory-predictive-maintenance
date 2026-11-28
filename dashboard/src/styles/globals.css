@@ -1,0 +1,69 @@
+/* ── Design tokens — single source of truth for all colors and spacing ───── */
+:root {
+  --bg:        #0a0a0a;   /* page background */
+  --surface:   #111111;   /* card / panel background */
+  --surface-2: #1c1c1c;   /* nested element background */
+  --border:    #262626;   /* dividers and card edges */
+  --muted:     #5c5c5c;   /* secondary labels, timestamps */
+  --text:      #d4d4d4;   /* body text */
+  --white:     #f5f5f5;   /* headings and key numbers */
+
+  /* Status colors — the ONLY non-grey colors in the entire UI */
+  --ok:   #4ade80;   /* green  — HEALTHY */
+  --warn: #facc15;   /* amber  — WARNING */
+  --crit: #f87171;   /* red    — CRITICAL */
+
+  --radius:    6px;
+  --font-mono: 'JetBrains Mono', monospace;
+}
+
+/* ── Reset ──────────────────────────────────────────────────────────────── */
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+  border: none;
+  background: none;
+}
+
+/* ── Reusable utility classes ───────────────────────────────────────────── */
+
+/* Card: the standard bordered panel */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+}
+
+/* Section label above a stat or chart */
+.label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+/* Monospaced text (numbers, engine IDs) */
+.mono {
+  font-family: var(--font-mono);
+}
+
+/* ── Minimal scrollbar ──────────────────────────────────────────────────── */
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }

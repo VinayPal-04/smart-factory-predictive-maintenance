@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Local data and generated model outputs
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+artifacts/*
+!artifacts/.gitkeep
+
+# Notebook state and local secrets
+.ipynb_checkpoints/
+.env
+.env.*
+!.env.example
+
+# Frontend dependencies/build output
+dashboard/node_modules/
+dashboard/dist/
