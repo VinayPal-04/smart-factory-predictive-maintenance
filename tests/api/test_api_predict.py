@@ -51,26 +51,29 @@ def test_n_jobs_one_in_memory_matches_original_predictions():
 def test_api_prediction_equals_direct_pipeline():
     direct_pipeline = joblib.load("artifacts/FD001/FD001_best_model.pkl")
     _, test_df, _ = load_cmapss("FD001", data_dir="data/raw")
-    hist_df = test_df[test_df["engine_id"] == 1].sort_values("cycle").iloc[:5][
+    # Engine 12 has 217 cycles, covering 1, 5, 100, and 200
+    hist_df = test_df[test_df["engine_id"] == 12].sort_values("cycle").iloc[:200][
         direct_pipeline.required_columns
     ]
-    rows = _fd001_engine_rows(engine_id=1, n_cycles=5)
+    rows = _fd001_engine_rows(engine_id=12, n_cycles=200)
+    check_cycles = {1, 5, 100, 200}
 
     with TestClient(app) as client:
         for cycle, features in enumerate(rows, start=1):
             resp = client.post(
                 "/predict/",
-                json={"subset_id": "FD001", "engine_id": 1, "cycle": cycle, "features": features},
+                json={"subset_id": "FD001", "engine_id": 12, "cycle": cycle, "features": features},
             )
             assert resp.status_code == 200
-            body = resp.json()
-            expected = float(
-                direct_pipeline.predict_latest(hist_df.iloc[:cycle]).loc[0, "predicted_RUL"]
-            )
-            assert body["subset_id"] == "FD001"
-            assert body["engine_id"] == 1
-            assert body["cycle"] == cycle
-            assert body["predicted_rul"] == pytest.approx(expected, rel=1e-12, abs=1e-12)
+            if cycle in check_cycles:
+                body = resp.json()
+                expected = float(
+                    direct_pipeline.predict_latest(hist_df.iloc[:cycle]).loc[0, "predicted_RUL"]
+                )
+                assert body["subset_id"] == "FD001"
+                assert body["engine_id"] == 12
+                assert body["cycle"] == cycle
+                assert body["predicted_rul"] == pytest.approx(expected, rel=1e-12, abs=1e-12)
 
 
 def test_cycle_one_resets_engine_history():

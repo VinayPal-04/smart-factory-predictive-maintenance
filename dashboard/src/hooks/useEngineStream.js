@@ -1,33 +1,39 @@
 import { useEffect, useRef, useState } from 'react';
 
 /**
- * Opens a WebSocket connection for the given engineId.
- * Reconnects automatically on disconnect.
+ * Opens a relative WebSocket connection for the given (subsetId, engineId)
+ * through the Vite /ws proxy. Reconnects automatically on disconnect.
  *
- * @param {number|null} engineId - the engine to subscribe to
+ * @param {number|null} engineId
+ * @param {string}      subsetId
  * @returns {{ data: object|null, connected: boolean }}
  */
-export function useEngineStream(engineId) {
+export function useEngineStream(engineId, subsetId = 'FD001') {
   const [data, setData]           = useState(null);
   const [connected, setConnected] = useState(false);
   const wsRef = useRef(null);
 
   useEffect(() => {
+    setData(null);
+    setConnected(false);
     if (engineId == null) return;
 
-    // Guard against stale closures after the component unmounts
     let alive = true;
+    let reconnectTimer = null;
 
     function connect() {
-      // Direct WS connection — bypasses Vite proxy for simplicity
-      const ws = new WebSocket(`ws://localhost:8000/ws/stream/${engineId}`);
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const q = subsetId ? `?subset_id=${encodeURIComponent(subsetId)}` : '';
+      const ws = new WebSocket(`${proto}//${window.location.host}/ws/stream/${engineId}${q}`);
       wsRef.current = ws;
 
-      ws.onopen  = () => alive && setConnected(true);
+      ws.onopen = () => {
+        if (alive) setConnected(true);
+      };
       ws.onclose = () => {
+        if (!alive) return;
         setConnected(false);
-        // Reconnect after 2s if still mounted
-        if (alive) setTimeout(connect, 2000);
+        reconnectTimer = setTimeout(connect, 2000);
       };
       ws.onmessage = (evt) => {
         if (!alive) return;
@@ -41,12 +47,12 @@ export function useEngineStream(engineId) {
 
     connect();
 
-    // Cleanup: close socket and stop reconnect loop on unmount or id change
     return () => {
       alive = false;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       wsRef.current?.close();
     };
-  }, [engineId]);
+  }, [engineId, subsetId]);
 
   return { data, connected };
 }

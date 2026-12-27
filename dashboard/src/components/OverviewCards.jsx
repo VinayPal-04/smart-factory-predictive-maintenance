@@ -20,7 +20,10 @@ function StatCard({ label, value, sub }) {
 }
 
 /** Four summary cards shown at the top of the main panel */
-export default function OverviewCards({ engines }) {
+export default function OverviewCards({
+  engines,
+  thresholds = { CRITICAL: 30, WARNING: 60 },
+}) {
   if (!engines.length) return null;
 
   const critical = engines.filter(e => e.risk_level === 'CRITICAL').length;
@@ -32,8 +35,8 @@ export default function OverviewCards({ engines }) {
   return (
     <div style={{ display: 'flex', gap: '12px', marginBottom: '16px', flexWrap: 'wrap' }}>
       <StatCard label="Total Engines" value={engines.length} />
-      <StatCard label="Critical"      value={critical}        sub="RUL ≤ 30 cycles" />
-      <StatCard label="Warning"       value={warning}         sub="RUL ≤ 60 cycles" />
+      <StatCard label="Critical"      value={critical}        sub={`RUL ≤ ${thresholds.CRITICAL} cycles`} />
+      <StatCard label="Warning"       value={warning}         sub={`RUL ≤ ${thresholds.WARNING} cycles`} />
       <StatCard label="Avg RUL"       value={`${avgRul} cyc`} />
     </div>
   );

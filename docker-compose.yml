@@ -5,3 +5,31 @@ services:
       - "8000:8000"
     environment:
       PYTHONUNBUFFERED: "1"
+      CORS_ORIGINS: "http://localhost:5173,http://127.0.0.1:5173"
+    volumes:
+      - ./artifacts:/app/artifacts:ro
+      - ./configs:/app/configs:ro
+
+  simulator:
+    build: .
+    depends_on:
+      - api
+    command: ["python", "-m", "simulator.engine_stream"]
+    environment:
+      PYTHONUNBUFFERED: "1"
+      API_URL: "http://api:8000"
+      SUBSET_ID: "FD001"
+      CYCLE_INTERVAL: "3.0"
+      FAST_FORWARD_CYCLES: "0"
+    volumes:
+      - ./data/raw:/app/data/raw:ro
+
+  dashboard:
+    build: ./dashboard
+    depends_on:
+      - api
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_API_TARGET: "http://api:8000"
+      VITE_WS_TARGET: "ws://api:8000"

@@ -1,7 +1,7 @@
 import React from 'react';
 
-/** Top bar: project title + live/offline status dot */
-export default function Header({ isLive }) {
+/** Top bar: project title, active subset, and live/offline status dot */
+export default function Header({ isLive, subsetId, loadedSubsets = [], onSubsetChange }) {
   return (
     <header style={{
       display: 'flex',
@@ -13,16 +13,46 @@ export default function Header({ isLive }) {
       borderBottom: '1px solid var(--border)',
       flexShrink: 0,
     }}>
-      <div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
         <span style={{ color: 'var(--white)', fontWeight: 600, fontSize: '15px' }}>
           Smart Factory
         </span>
-        <span style={{ color: 'var(--muted)', marginLeft: '10px', fontSize: '13px' }}>
+        <span style={{ color: 'var(--muted)', fontSize: '13px' }}>
           Predictive Maintenance
         </span>
+
+        {loadedSubsets.length > 1 ? (
+          <select
+            value={subsetId}
+            onChange={(e) => onSubsetChange?.(e.target.value)}
+            style={{
+              background: 'var(--surface-2)',
+              color: 'var(--white)',
+              border: '1px solid var(--border)',
+              borderRadius: 'var(--radius)',
+              padding: '2px 8px',
+              fontSize: '12px',
+              fontFamily: 'var(--font-mono)',
+            }}
+          >
+            {loadedSubsets.map(s => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+          </select>
+        ) : (
+          <span style={{
+            color: 'var(--muted)',
+            border: '1px solid var(--border)',
+            borderRadius: 'var(--radius)',
+            padding: '2px 8px',
+            fontSize: '11px',
+            fontFamily: 'var(--font-mono)',
+          }}>
+            {subsetId}
+          </span>
+        )}
       </div>
 
-      {/* Live indicator — green pulse when WebSocket is connected */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
         <span style={{
           width: '8px',

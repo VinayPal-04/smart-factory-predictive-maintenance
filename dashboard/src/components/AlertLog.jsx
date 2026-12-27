@@ -1,39 +1,65 @@
 import React, { useEffect, useRef, useState } from 'react';
 
 const RISK_COLOR = { CRITICAL: 'var(--crit)', WARNING: 'var(--warn)' };
-const MAX_ALERTS = 50; // keep last 50 alerts in memory
+const MAX_ALERTS = 50;
 
 /**
- * Timestamped alert log — fires an entry whenever an engine crosses a risk threshold.
- * Deduplicates by engine_id + cycle to avoid repeated entries.
- *
- * @param {Array} engines - the full engines list (with latest status)
+ * Timestamped alert log — logs WARNING/CRITICAL transitions and clears an
+ * engine's prior alerts when it restarts from cycle 1.
  */
 export default function AlertLog({ engines }) {
-  const [alerts, setAlerts]   = useState([]);
-  const seenRef = useRef(new Set()); // tracks which engine+cycle combos were logged
+  const [alerts, setAlerts] = useState([]);
+  const seenRef = useRef(new Set());
+  const lastCycleRef = useRef(new Map());
 
   useEffect(() => {
+    const restartedKeys = new Set();
+
     engines.forEach(eng => {
-      // Only log WARNING and CRITICAL events
-      if (eng.risk_level === 'HEALTHY') return;
+      const subset = eng.subset_id ?? 'FD001';
+      const engKey = `${subset}-${eng.engine_id}`;
+      const prevCycle = lastCycleRef.current.get(engKey);
 
-      const key = `${eng.engine_id}-${eng.last_cycle}`;
-      if (seenRef.current.has(key)) return; // already logged this cycle
-      seenRef.current.add(key);
-
-      const entry = {
-        id:       key,
-        engineId: eng.engine_id,
-        cycle:    eng.last_cycle,
-        risk:     eng.risk_level,
-        rul:      eng.predicted_rul,
-        time:     new Date().toLocaleTimeString(),
-      };
-
-      // Prepend new alert and cap at MAX_ALERTS
-      setAlerts(prev => [entry, ...prev].slice(0, MAX_ALERTS));
+      if (prevCycle != null && eng.last_cycle < prevCycle) {
+        restartedKeys.add(engKey);
+        for (const k of Array.from(seenRef.current)) {
+          if (k.startsWith(`${engKey}-`)) {
+            seenRef.current.delete(k);
+          }
+        }
+      }
+      lastCycleRef.current.set(engKey, eng.last_cycle);
     });
+
+    const newEntries = [];
+    engines.forEach(eng => {
+      if (eng.risk_level === 'HEALTHY') return;
+      const subset = eng.subset_id ?? 'FD001';
+      const engKey = `${subset}-${eng.engine_id}`;
+      const alertKey = `${engKey}-${eng.last_cycle}`;
+      if (seenRef.current.has(alertKey)) return;
+      seenRef.current.add(alertKey);
+
+      newEntries.push({
+        id: alertKey,
+        engKey,
+        subsetId: subset,
+        engineId: eng.engine_id,
+        cycle: eng.last_cycle,
+        risk: eng.risk_level,
+        rul: Number(eng.predicted_rul).toFixed(1),
+        time: new Date().toLocaleTimeString(),
+      });
+    });
+
+    if (restartedKeys.size > 0 || newEntries.length > 0) {
+      setAlerts(prev => {
+        const filtered = restartedKeys.size > 0
+          ? prev.filter(a => !restartedKeys.has(a.engKey))
+          : prev;
+        return [...newEntries.reverse(), ...filtered].slice(0, MAX_ALERTS);
+      });
+    }
   }, [engines]);
 
   return (
@@ -41,7 +67,10 @@ export default function AlertLog({ engines }) {
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
         <p className="label">Alert Log</p>
         <button
-          onClick={() => { setAlerts([]); seenRef.current.clear(); }}
+          onClick={() => {
+            setAlerts([]);
+            seenRef.current.clear();
+          }}
           style={{
             color: 'var(--muted)', fontSize: '11px',
             padding: '2px 8px', border: '1px solid var(--border)',
@@ -67,7 +96,6 @@ export default function AlertLog({ engines }) {
             background: 'var(--surface-2)',
             fontSize: '12px',
           }}>
-            {/* Risk tag */}
             <span style={{
               color: RISK_COLOR[a.risk],
               fontWeight: 600,
@@ -84,7 +112,6 @@ export default function AlertLog({ engines }) {
             <span style={{ color: 'var(--muted)' }}>RUL {a.rul}</span>
             <span style={{ color: 'var(--muted)' }}>cycle {a.cycle}</span>
 
-            {/* Timestamp pushed to the right */}
             <span style={{ color: 'var(--muted)', marginLeft: 'auto' }}>{a.time}</span>
           </div>
         ))}

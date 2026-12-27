@@ -5,6 +5,7 @@ Inference layer — validates sequential engine cycles, runs RULPipeline, and co
 import math
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from api import state
@@ -172,7 +173,8 @@ def predict_rul(
     history_df = pd.DataFrame(candidate_rows, columns=entry.required_columns)
 
     try:
-        pred_df = entry.pipeline.predict_latest(history_df)
+        _, X = entry.pipeline.transform(history_df)
+        raw_pred = entry.pipeline.estimator.predict(X.iloc[[-1]])
     except ValueError as exc:
         raise InferenceValidationError(
             {
@@ -184,7 +186,7 @@ def predict_rul(
             }
         ) from exc
 
-    rul = float(pred_df.loc[0, "predicted_RUL"])
+    rul = float(np.clip(raw_pred[0], 0, None))
     risk = classify_risk(rul)
 
     # Commit only after validation and prediction both succeed

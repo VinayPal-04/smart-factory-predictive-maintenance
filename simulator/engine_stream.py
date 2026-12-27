@@ -33,7 +33,7 @@ async def run_engine(
     *,
     api_url: str = "http://localhost:8000",
     subset_id: str = "FD001",
-    cycle_interval: float = 1.0,
+    cycle_interval: float = 3.0,
     fast_forward_cycles: int = 0,
     max_requests: int | None = None,
     on_result: Callable[[int, int, float, dict], None] | None = None,
@@ -124,7 +124,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--data-dir", default=os.getenv("DATA_DIR", "data/raw"))
     parser.add_argument("--num-engines", type=int, default=_env_int("NUM_ENGINES", 12))
     parser.add_argument("--engine-ids", default=os.getenv("ENGINE_IDS", ""))
-    parser.add_argument("--interval", type=float, default=_env_float("CYCLE_INTERVAL", 1.0))
+    parser.add_argument("--interval", type=float, default=_env_float("CYCLE_INTERVAL", 3.0))
     parser.add_argument(
         "--fast-forward",
         type=int,

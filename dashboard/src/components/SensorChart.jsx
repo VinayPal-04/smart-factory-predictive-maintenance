@@ -4,11 +4,16 @@ import {
   Tooltip, CartesianGrid, ResponsiveContainer,
 } from 'recharts';
 
-// Sensors to plot — update these to match your actual feature column names
-const PLOT_SENSORS = ['sensor_2', 'sensor_3', 'sensor_4', 'sensor_11'];
-
-// Monochrome line shades: white -> light grey -> mid grey -> dark grey
+const DEFAULT_PLOT_SENSORS = ['sensor_02', 'sensor_03', 'sensor_04', 'sensor_11'];
 const LINE_COLORS = ['#f0f0f0', '#aaaaaa', '#777777', '#444444'];
+
+function selectPlotSensors(requiredSensors) {
+  if (!Array.isArray(requiredSensors) || requiredSensors.length === 0) {
+    return DEFAULT_PLOT_SENSORS;
+  }
+  const preferred = DEFAULT_PLOT_SENSORS.filter(s => requiredSensors.includes(s));
+  return preferred.length > 0 ? preferred : requiredSensors.slice(0, 4);
+}
 
 /** Minimal tooltip — shows values for the hovered cycle */
 function ChartTooltip({ active, payload, label }) {
@@ -33,22 +38,33 @@ function ChartTooltip({ active, payload, label }) {
 
 /**
  * Scrolling time-series chart — displays the last `maxPoints` cycles.
- * historyRef persists across renders so the chart doesn't reset on re-render.
- *
- * @param {object|null} latestFrame - the latest WebSocket data frame
- * @param {number}      maxPoints   - how many cycles to keep in view
+ * Clears history when switching engines or when an engine restarts at cycle 1.
  */
-export default function SensorChart({ latestFrame, maxPoints = 60 }) {
-  // useRef keeps history without triggering re-renders itself
+export default function SensorChart({
+  latestFrame,
+  engineKey,
+  requiredSensors,
+  maxPoints = 60,
+}) {
   const historyRef = useRef([]);
+  const lastEngineKeyRef = useRef(engineKey);
 
-  if (latestFrame?.sensors) {
+  if (lastEngineKeyRef.current !== engineKey) {
+    historyRef.current = [];
+    lastEngineKeyRef.current = engineKey;
+  }
+
+  const plotSensors = selectPlotSensors(requiredSensors);
+
+  if (latestFrame?.sensors && latestFrame.last_cycle != null) {
     const point = { cycle: latestFrame.last_cycle };
-    PLOT_SENSORS.forEach(s => { point[s] = latestFrame.sensors[s] ?? null; });
+    plotSensors.forEach(s => { point[s] = latestFrame.sensors[s] ?? null; });
 
     const last = historyRef.current.at(-1);
-    // Only append when cycle actually advanced (avoid duplicates)
-    if (!last || last.cycle !== point.cycle) {
+    if (last && point.cycle < last.cycle) {
+      // Engine restarted (e.g. back to cycle 1) — reset chart history
+      historyRef.current = [point];
+    } else if (!last || last.cycle !== point.cycle) {
       historyRef.current = [...historyRef.current.slice(-(maxPoints - 1)), point];
     }
   }
@@ -71,30 +87,29 @@ export default function SensorChart({ latestFrame, maxPoints = 60 }) {
             width={55}
           />
           <Tooltip content={<ChartTooltip />} />
-          {PLOT_SENSORS.map((s, i) => (
+          {plotSensors.map((s, i) => (
             <Line
               key={s}
               type="monotone"
               dataKey={s}
-              stroke={LINE_COLORS[i]}
+              stroke={LINE_COLORS[i % LINE_COLORS.length]}
               strokeWidth={1.5}
               dot={false}
-              isAnimationActive={false}  // disabled for live streaming performance
+              isAnimationActive={false}
             />
           ))}
         </LineChart>
       </ResponsiveContainer>
 
-      {/* Chart legend */}
       <div style={{ display: 'flex', gap: '16px', marginTop: '10px', flexWrap: 'wrap' }}>
-        {PLOT_SENSORS.map((s, i) => (
+        {plotSensors.map((s, i) => (
           <span key={s} style={{
             display: 'flex', alignItems: 'center', gap: '5px',
             fontSize: '11px', color: 'var(--muted)',
           }}>
             <span style={{
               width: '12px', height: '2px',
-              background: LINE_COLORS[i],
+              background: LINE_COLORS[i % LINE_COLORS.length],
               display: 'inline-block',
             }} />
             {s}

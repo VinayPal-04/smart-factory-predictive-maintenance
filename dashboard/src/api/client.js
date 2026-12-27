@@ -1,6 +1,6 @@
 /**
  * Thin fetch wrappers for REST calls to the FastAPI backend.
- * All paths are relative — Vite proxies /api/* to http://localhost:8000.
+ * All paths are relative — Vite proxies /api/* to the backend.
  */
 
 const BASE = '/api';
@@ -13,10 +13,16 @@ async function apiFetch(path, opts = {}) {
 }
 
 /** GET /engines — list of all active engines with their latest status */
-export const fetchEngines = () => apiFetch('/engines/');
+export const fetchEngines = (subsetId) => {
+  const q = subsetId ? `?subset_id=${encodeURIComponent(subsetId)}` : '';
+  return apiFetch(`/engines/${q}`);
+};
 
-/** GET /model/info — metadata about the loaded pkl artifact */
-export const fetchModelInfo = () => apiFetch('/model/info');
+/** GET /model/info — metadata, required sensors, and thresholds for a subset */
+export const fetchModelInfo = (subsetId) => {
+  const q = subsetId ? `?subset_id=${encodeURIComponent(subsetId)}` : '';
+  return apiFetch(`/model/info${q}`);
+};
 
 /** GET /health — simple liveness check */
 export const fetchHealth = () => apiFetch('/health');
