@@ -1,44 +1,35 @@
 # Smart Factory Predictive Maintenance
 
-A demo predictive-maintenance system for monitoring simulated industrial engines. It estimates remaining useful life (RUL), assigns a risk level, and streams engine status to a web dashboard. The project uses the NASA C-MAPSS turbofan dataset for its model experiments.
+A predictive-maintenance system for monitoring turbofan engines. It estimates Remaining Useful Life (RUL), assigns a risk level, replays C-MAPSS test telemetry, and streams engine status to a React dashboard.
 
-> **Model availability:** Model artifacts may be present in your local `artifacts/` folder, but that folder is ignored by Git. They are therefore not included in a fresh GitHub clone. Without them, the API runs in mock mode and returns random demo RUL estimates.
+## Model Artifact Download
 
-## Features
+`artifacts/FD001/FD001_metadata.json` is tracked in Git, while trained `.pkl` binaries are ignored by `.gitignore` and **not** committed to the repository.
 
-- FastAPI service for engine predictions and live status.
-- React dashboard for viewing engine health and risk.
-- Simulator that streams sensor readings to the API.
-- Notebooks and reusable Python modules for data preparation, feature engineering, model experiments, and evaluation.
+1. Download `FD001_best_model.pkl` from the repository's **GitHub Release**.
+2. Place it at:
+   ```text
+   artifacts/FD001/FD001_best_model.pkl
+   ```
+3. Additional subsets (`FD002`–`FD004`) can be added later by placing `<SUBSET>_best_model.pkl` and `<SUBSET>_metadata.json` inside `artifacts/<SUBSET>/`.
 
-## Run the demo locally
+## Requirements
 
-### Requirements
+- Python `3.13` (uses `.venv313` with pinned `numpy==2.4.6`, `pandas==2.2.3`, `scikit-learn==1.6.1`, `joblib==1.6.0`)
+- Node.js 18+ and npm
 
-- Python 3.10 or newer
-- Node.js 18 or newer and npm
+## Run Locally
 
 ### 1. Install Python dependencies
 
-From the repository root:
-
-```bash
-python -m venv .venv
-```
-
-Activate the environment:
+Activate `.venv313` (or create a Python 3.13 virtual environment):
 
 ```powershell
 # Windows PowerShell
-.\.venv\Scripts\Activate.ps1
+.\.venv313\Scripts\Activate.ps1
 ```
 
-```bash
-# macOS / Linux
-source .venv/bin/activate
-```
-
-Install the API, simulator, and development dependencies:
+Install the package and API, simulator, and development dependencies:
 
 ```bash
 python -m pip install -e ".[api,simulator,dev]"
@@ -46,27 +37,25 @@ python -m pip install -e ".[api,simulator,dev]"
 
 ### 2. Start the API
 
-In the repository root, start the API:
-
 ```bash
 python run_api.py
 ```
 
-The API is available at <http://localhost:8000>. Interactive API documentation is at <http://localhost:8000/docs>.
+The API loads all subset pipelines found under `artifacts/<SUBSET>/` and reads risk thresholds from [configs/api.json](configs/api.json). Interactive API docs are at <http://localhost:8000/docs>. Use `CORS_ORIGINS` (comma-separated) to override allowed browser origins.
 
-### 3. Start the engine simulator
+### 3. Start the replay simulator
 
-Open a second terminal, activate the same virtual environment, and run:
+In a second terminal (with `.venv313` active):
 
 ```bash
 python -m simulator.engine_stream
 ```
 
-The simulator continuously sends readings for 12 demo engines to the API.
+The simulator replays `data/raw/test_FD001.txt` cycle by cycle from cycle `1` (default interval `3.0` seconds, configurable via `--interval` / `CYCLE_INTERVAL`, `--fast-forward` / `FAST_FORWARD_CYCLES`, `--num-engines`, and `--engine-ids`).
 
 ### 4. Start the dashboard
 
-Open a third terminal:
+In a third terminal:
 
 ```bash
 cd dashboard
@@ -74,40 +63,40 @@ npm install
 npm run dev
 ```
 
-Open the dashboard at <http://localhost:5173>. Keep the API and simulator running while using it.
+Open <http://localhost:5173>. The Vite dev server proxies `/api/*` and `/ws/*` to the backend.
 
-## Using a trained model
+## Docker Compose (Untested)
 
-The API looks for these files when it starts:
+A multi-service setup (`api`, `simulator`, `dashboard`) is defined in [docker-compose.yml](docker-compose.yml), mounting `artifacts/`, `configs/`, and `data/raw/` read-only (`:ro`):
 
-- `artifacts/final_pipeline.joblib`
-- `artifacts/feature_columns.json`
+```bash
+docker compose up --build
+```
 
-These files are present in your local workspace, but the `artifacts/` directory is ignored by Git, so they are not uploaded to GitHub and must be supplied separately to users cloning the project. If the files are missing, the API logs that it is using mock mode. See the [model card](docs/model-card.md) for the model's intended use, evaluation results, and limitations.
-
-## Data and experiments
-
-Raw data and generated model artifacts are not committed. To run the C-MAPSS data experiments, obtain the NASA C-MAPSS dataset and place the required source files in `data/raw/`. Keep source data unchanged; derived data belongs in `data/processed/`.
-
-The notebooks are in `notebooks/`. Dataset configuration is in `configs/`; reusable package code is in `src/predictive_maintenance/`.
+> **Note:** Docker and Docker Compose are **untested** in this workspace because Docker is not installed in the verification environment.
 
 ## Development
 
-With the development dependencies installed, run tests and lint checks from the repository root:
+Run tests, lint checks, and the frontend production build from the repository root:
 
 ```bash
-pytest
-ruff check .
+pytest -v
+ruff check api simulator src/predictive_maintenance tests
+cd dashboard && npm run build
 ```
 
-## Project structure
+## Project Structure
 
 | Path | Purpose |
 | --- | --- |
-| `api/` | FastAPI application and endpoints |
-| `dashboard/` | React and Vite web interface |
-| `simulator/` | Simulated engine telemetry stream |
-| `src/predictive_maintenance/` | Reusable data, feature, model, evaluation, and inference code |
-| `notebooks/` | Data exploration and model experiments |
-| `configs/` | Experiment configuration |
+| `api/` | FastAPI service, multi-subset model registry, cycle validation, and WebSocket stream |
+| `artifacts/<SUBSET>/` | Per-subset `RULPipeline` `.pkl` (from GitHub Release) and tracked `*_metadata.json` |
+| `configs/api.json` | API default subset and risk classification thresholds |
+| `dashboard/` | React + Vite dashboard with relative proxy API/WebSocket client |
+| `data/raw/` | Immutable NASA C-MAPSS raw `.txt` files (ignored by Git) |
 | `docs/` | Architecture notes and model card |
+| `notebooks/` | Data exploration and model training notebooks |
+| `simulator/` | Sequential C-MAPSS test-set replay simulator |
+| `src/rul_pipeline.py` & `src/feature_engineering.py` | Top-level pipeline and causal regime-aware feature engineering modules required to unpickle `RULPipeline` |
+| `src/predictive_maintenance/` | Reusable C-MAPSS loader (`data/cmapss.py`) and evaluation metrics (`evaluation/metrics.py`) |
+| `tests/` | Unit, API, and simulator integration tests |

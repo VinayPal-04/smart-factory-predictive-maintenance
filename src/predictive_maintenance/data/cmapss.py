@@ -14,18 +14,6 @@ SETTING_COLS = [f"setting_{i}" for i in range(1, 4)]
 SENSOR_COLS = [f"sensor_{i:02d}" for i in range(1, 22)]
 ALL_COLS = INDEX_COLS + SETTING_COLS + SENSOR_COLS
 
-# Legacy FD001 sensor lists retained temporarily until Phase 2/5 cleanup
-CONSTANT_SENSORS = [
-    "sensor_1",
-    "sensor_5",
-    "sensor_10",
-    "sensor_16",
-    "sensor_18",
-    "sensor_19",
-]
-
-INFORMATIVE_SENSORS = [f"sensor_{i}" for i in range(1, 22) if f"sensor_{i}" not in CONSTANT_SENSORS]
-
 
 def load_cmapss(
     subset: str = "FD001",
