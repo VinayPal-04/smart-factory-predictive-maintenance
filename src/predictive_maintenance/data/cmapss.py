@@ -1,17 +1,20 @@
 """
-Data loading, RUL target generation, and engine-level splitting for NASA C-MAPSS FD001.
+Data loading, RUL target generation, and engine-level splitting for NASA C-MAPSS subsets.
 """
 
 from pathlib import Path
+
 import pandas as pd
 from sklearn.model_selection import GroupShuffleSplit
 
+VALID_SUBSETS = ("FD001", "FD002", "FD003", "FD004")
+
 INDEX_COLS = ["engine_id", "cycle"]
 SETTING_COLS = [f"setting_{i}" for i in range(1, 4)]
-SENSOR_COLS = [f"sensor_{i}" for i in range(1, 22)]
+SENSOR_COLS = [f"sensor_{i:02d}" for i in range(1, 22)]
 ALL_COLS = INDEX_COLS + SETTING_COLS + SENSOR_COLS
 
-# Sensors with ~0 variance in FD001
+# Legacy FD001 sensor lists retained temporarily until Phase 2/5 cleanup
 CONSTANT_SENSORS = [
     "sensor_1",
     "sensor_5",
@@ -21,15 +24,30 @@ CONSTANT_SENSORS = [
     "sensor_19",
 ]
 
-INFORMATIVE_SENSORS = [s for s in SENSOR_COLS if s not in CONSTANT_SENSORS]
+INFORMATIVE_SENSORS = [f"sensor_{i}" for i in range(1, 22) if f"sensor_{i}" not in CONSTANT_SENSORS]
 
 
-def load_fd001(data_dir: str | Path) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Load train_FD001.txt, test_FD001.txt, and RUL_FD001.txt from data_dir."""
+def load_cmapss(
+    subset: str = "FD001",
+    data_dir: str | Path = "data/raw",
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Load train_<subset>.txt, test_<subset>.txt, and RUL_<subset>.txt with 26 columns."""
+    subset_id = subset.strip().upper()
+    if subset_id not in VALID_SUBSETS:
+        raise ValueError(f"Unsupported subset '{subset}'. Expected one of {VALID_SUBSETS}.")
+
     base = Path(data_dir)
-    train_df = pd.read_csv(base / "train_FD001.txt", sep=r"\s+", header=None, names=ALL_COLS)
-    test_df = pd.read_csv(base / "test_FD001.txt", sep=r"\s+", header=None, names=ALL_COLS)
-    rul_df = pd.read_csv(base / "RUL_FD001.txt", sep=r"\s+", header=None, names=["rul"])
+    train_path = base / f"train_{subset_id}.txt"
+    test_path = base / f"test_{subset_id}.txt"
+    rul_path = base / f"RUL_{subset_id}.txt"
+
+    for p in (train_path, test_path, rul_path):
+        if not p.exists():
+            raise FileNotFoundError(f"Required C-MAPSS file not found: {p}")
+
+    train_df = pd.read_csv(train_path, sep=r"\s+", header=None, names=ALL_COLS)
+    test_df = pd.read_csv(test_path, sep=r"\s+", header=None, names=ALL_COLS)
+    rul_df = pd.read_csv(rul_path, sep=r"\s+", header=None, names=["rul"])
     rul_df["engine_id"] = range(1, len(rul_df) + 1)
     return train_df, test_df, rul_df
 
