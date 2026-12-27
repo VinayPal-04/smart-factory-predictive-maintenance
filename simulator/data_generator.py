@@ -1,60 +1,59 @@
 """
-Synthetic sensor data generator — mimics NASA C-MAPSS turbofan dataset format.
-Sensors drift linearly from nominal values as cycle count increases (simulating wear).
+C-MAPSS telemetry replay loader — reads official test trajectories from data/raw/.
 """
 
-import random
+from pathlib import Path
 
-# All 14 sensors + 3 operational settings used in C-MAPSS
-SENSOR_COLS = [
-    "op_setting_1", "op_setting_2", "op_setting_3",
-    "sensor_1",  "sensor_2",  "sensor_3",  "sensor_4",
-    "sensor_5",  "sensor_6",  "sensor_7",  "sensor_8",
-    "sensor_9",  "sensor_10", "sensor_11", "sensor_12",
-    "sensor_13", "sensor_14",
-]
+from predictive_maintenance.data.cmapss import SENSOR_COLS, SETTING_COLS, load_cmapss
 
-# Nominal (healthy/brand-new engine) baseline sensor values
-BASE_VALUES: dict[str, float] = {
-    "op_setting_1": 0.0,     "op_setting_2": 0.0,     "op_setting_3": 100.0,
-    "sensor_1":  518.67,   "sensor_2":  643.02,   "sensor_3":  1585.0,
-    "sensor_4":  1400.0,   "sensor_5":   14.62,   "sensor_6":    21.61,
-    "sensor_7":  554.36,   "sensor_8":  2388.0,   "sensor_9":  9046.0,
-    "sensor_10":   1.30,   "sensor_11":   47.47,  "sensor_12":  521.66,
-    "sensor_13": 2388.0,   "sensor_14": 8138.0,
-}
-
-# Per-cycle drift rate: positive = rises with age, negative = falls with age
-DRIFT_RATE: dict[str, float] = {
-    "sensor_2":   0.04,   # fan inlet temperature rises
-    "sensor_3":   0.18,   # HPC outlet temperature rises
-    "sensor_4":   0.12,   # LPT outlet temperature rises
-    "sensor_9":   0.80,   # physical fan speed drifts up
-    "sensor_11":  0.025,  # corrected fan speed
-    "sensor_12": -0.04,   # bleed enthalpy drops
-    "sensor_14": -0.90,   # corrected fan speed (different metric) drops
-}
+FEATURE_COLS = SETTING_COLS + SENSOR_COLS
 
 
-def _engine_lifetime(engine_id: int) -> int:
-    """Randomised max cycle count, seeded by engine_id for reproducibility."""
-    random.seed(engine_id * 13)
-    return random.randint(150, 360)
+def parse_engine_ids(raw: str | None) -> list[int] | None:
+    """Parse a comma-separated list of engine IDs, returning None if empty."""
+    if not raw or not raw.strip():
+        return None
+    return [int(part.strip()) for part in raw.split(",") if part.strip()]
 
 
-def generate_sensor_reading(engine_id: int, cycle: int) -> dict[str, float]:
+def load_replay_trajectories(
+    subset_id: str = "FD001",
+    data_dir: str | Path = "data/raw",
+    engine_ids: list[int] | None = None,
+    num_engines: int = 12,
+) -> dict[int, list[tuple[int, dict[str, float]]]]:
     """
-    Return one row of sensor readings for (engine_id, cycle).
-    Adds Gaussian noise on top of linear drift for realism.
+    Load per-engine (cycle, features) trajectories from test_<subset_id>.txt.
+    Every trajectory is sorted by cycle and verified to run consecutively from cycle 1.
     """
-    # Seed by (engine, cycle) so the same call always returns the same values
-    random.seed(engine_id * 1000 + cycle)
+    _, test_df, _ = load_cmapss(subset=subset_id, data_dir=data_dir)
+    available_ids = sorted(int(eid) for eid in test_df["engine_id"].unique())
 
-    reading: dict[str, float] = {}
-    for col in SENSOR_COLS:
-        base  = BASE_VALUES[col]
-        drift = DRIFT_RATE.get(col, 0.0) * cycle
-        noise = random.gauss(0, max(abs(base) * 0.0008, 0.05))
-        reading[col] = round(base + drift + noise, 4)
+    if engine_ids is not None:
+        missing = [eid for eid in engine_ids if eid not in available_ids]
+        if missing:
+            raise ValueError(f"Engine IDs {missing} not found in {subset_id} test data.")
+        selected_ids = list(engine_ids)
+    else:
+        if num_engines < 1:
+            raise ValueError("num_engines must be >= 1.")
+        selected_ids = available_ids[:num_engines]
 
-    return reading
+    trajectories: dict[int, list[tuple[int, dict[str, float]]]] = {}
+    for eid in selected_ids:
+        sub = test_df[test_df["engine_id"] == eid].sort_values("cycle")
+        cycles = [int(c) for c in sub["cycle"].tolist()]
+        expected = list(range(1, len(cycles) + 1))
+        if cycles != expected:
+            raise ValueError(
+                f"Engine {eid} in {subset_id} does not have consecutive cycles from 1."
+            )
+
+        rows: list[tuple[int, dict[str, float]]] = []
+        for _, row in sub.iterrows():
+            cycle = int(row["cycle"])
+            features = {col: float(row[col]) for col in FEATURE_COLS}
+            rows.append((cycle, features))
+        trajectories[eid] = rows
+
+    return trajectories
