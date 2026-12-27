@@ -1,10 +1,12 @@
 """
-WebSocket /ws/stream/{engine_id} — push live prediction frames to the dashboard.
-Sends a new JSON message each time the engine's cycle advances.
+WebSocket /ws/stream — push live prediction frames to the dashboard.
+Sends a new JSON message each time a reading is committed for (subset_id, engine_id).
 """
 
 import asyncio
+
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+
 from api import state
 
 router = APIRouter(tags=["stream"])
@@ -13,21 +15,35 @@ router = APIRouter(tags=["stream"])
 POLL_INTERVAL = 0.5
 
 
-@router.websocket("/ws/stream/{engine_id}")
-async def stream_engine(ws: WebSocket, engine_id: int) -> None:
+async def _stream_engine(ws: WebSocket, subset_id: str, engine_id: int) -> None:
     await ws.accept()
-    last_cycle = -1
+    key = (subset_id.strip().upper(), engine_id)
+    last_sent: dict | None = None
 
     try:
         while True:
-            data = state.engine_store.get(engine_id)
-
-            # Only push when there's a new cycle — avoids duplicate frames
-            if data and data.get("last_cycle", -1) != last_cycle:
-                last_cycle = data["last_cycle"]
+            data = state.engine_store.get(key)
+            if data is not None and data is not last_sent:
+                last_sent = data
                 await ws.send_json(data)
-
             await asyncio.sleep(POLL_INTERVAL)
-
     except WebSocketDisconnect:
-        pass  # client disconnected cleanly
+        pass
+
+
+@router.websocket("/ws/stream/{engine_id}")
+async def stream_engine(
+    ws: WebSocket,
+    engine_id: int,
+    subset_id: str = "FD001",
+) -> None:
+    await _stream_engine(ws, subset_id, engine_id)
+
+
+@router.websocket("/ws/stream/{subset_id}/{engine_id}")
+async def stream_subset_engine(
+    ws: WebSocket,
+    subset_id: str,
+    engine_id: int,
+) -> None:
+    await _stream_engine(ws, subset_id, engine_id)

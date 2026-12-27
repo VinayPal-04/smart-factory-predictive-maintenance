@@ -1,23 +1,26 @@
 """
-Inference layer — converts raw or engineered sensor features -> (RUL, risk_level).
-Falls back to random mock values when no model artifact is loaded yet.
+Inference layer — validates sequential engine cycles, runs RULPipeline, and commits state.
 """
 
-from collections import defaultdict, deque
-import random
-import numpy as np
+import math
+from typing import Any
+
 import pandas as pd
 
-from api.model_registry import get_feature_cols, get_model, get_scaler, get_thresholds
-from predictive_maintenance.data.cmapss import INFORMATIVE_SENSORS
-from predictive_maintenance.features.engineering import build_features
+from api import state
+from api.model_registry import get_entry, get_thresholds
 
-# Rolling per-engine history for computing causal lag/rolling/EWMA features on live snapshots
-_engine_history: dict[int, deque[dict[str, float]]] = defaultdict(lambda: deque(maxlen=30))
+
+class InferenceValidationError(ValueError):
+    """Raised when incoming cycle or feature payload fails validation (HTTP 422)."""
+
+    def __init__(self, detail: dict[str, Any]) -> None:
+        self.detail = detail
+        super().__init__(detail.get("message", "Invalid inference request"))
 
 
 def classify_risk(rul: float) -> str:
-    """Map a numeric RUL to CRITICAL / WARNING / HEALTHY."""
+    """Map a numeric RUL to CRITICAL / WARNING / HEALTHY using configured thresholds."""
     t = get_thresholds()
     if rul <= t["CRITICAL"]:
         return "CRITICAL"
@@ -26,57 +29,173 @@ def classify_risk(rul: float) -> str:
     return "HEALTHY"
 
 
-def _normalize_raw_snapshot(engine_id: int, cycle: int, features: dict[str, float]) -> dict[str, float]:
-    """Normalize raw sensor payload keys (including op_setting_i -> setting_i)."""
+def _validate_features(
+    required_columns: list[str],
+    features: dict[str, float],
+    subset_id: str,
+    engine_id: int,
+    cycle: int,
+    expected_cycle: int,
+) -> dict[str, float]:
+    feature_cols = [c for c in required_columns if c not in ("engine_id", "cycle")]
+    missing = [c for c in feature_cols if c not in features]
+    if missing:
+        raise InferenceValidationError(
+            {
+                "message": (
+                    f"Missing required feature columns for ({subset_id}, engine {engine_id}) "
+                    f"at cycle {cycle}: {missing}."
+                ),
+                "missing_columns": missing,
+                "expected_cycle": expected_cycle,
+                "received_cycle": cycle,
+                "subset_id": subset_id,
+                "engine_id": engine_id,
+            }
+        )
+
     row: dict[str, float] = {"engine_id": float(engine_id), "cycle": float(cycle)}
-    for i in range(1, 4):
-        key = f"setting_{i}"
-        alt = f"op_setting_{i}"
-        row[key] = float(features.get(key, features.get(alt, np.nan)))
-    for s in INFORMATIVE_SENSORS:
-        row[s] = float(features[s]) if s in features else np.nan
+    non_finite: list[str] = []
+    for col in feature_cols:
+        val = float(features[col])
+        if not math.isfinite(val):
+            non_finite.append(col)
+        row[col] = val
+
+    if non_finite:
+        raise InferenceValidationError(
+            {
+                "message": (
+                    f"Non-finite values in required columns for ({subset_id}, engine {engine_id}) "
+                    f"at cycle {cycle}: {non_finite}."
+                ),
+                "invalid_columns": non_finite,
+                "expected_cycle": expected_cycle,
+                "received_cycle": cycle,
+                "subset_id": subset_id,
+                "engine_id": engine_id,
+            }
+        )
+
     return row
 
 
 def predict_rul(
     features: dict[str, float],
-    engine_id: int | None = None,
-    cycle: int | None = None,
-) -> tuple[float, str]:
+    engine_id: int,
+    cycle: int,
+    subset_id: str = "FD001",
+) -> tuple[str, float, str]:
     """
-    Run inference on one sensor snapshot.
-    Returns: (predicted_rul, risk_level)
+    Validate cycle sequence & features, score full history via RULPipeline.predict_latest(),
+    and commit state only after both validation and prediction succeed.
+
+    Returns: (normalized_subset_id, predicted_rul, risk_level)
     """
-    model = get_model()
-    scaler = get_scaler()
-    cols = get_feature_cols()
+    entry = get_entry(subset_id)
+    subset = entry.subset_id
+    key = (subset, engine_id)
+    prev_rows = state.engine_history.get(key, [])
 
-    if model is None:
-        mock_rul = round(random.uniform(15, 130), 2)
-        return mock_rul, classify_risk(mock_rul)
+    if cycle < 1:
+        expected_cycle = 1 if not prev_rows else int(prev_rows[-1]["cycle"]) + 1
+        raise InferenceValidationError(
+            {
+                "message": (
+                    f"Invalid cycle {cycle} for ({subset}, engine {engine_id}): "
+                    f"expected cycle {expected_cycle}."
+                ),
+                "expected_cycle": expected_cycle,
+                "received_cycle": cycle,
+                "subset_id": subset,
+                "engine_id": engine_id,
+            }
+        )
 
-    # If pre-engineered features are provided directly, score without buffering
-    if cols and all(c in features for c in cols):
-        X = pd.DataFrame([{c: features[c] for c in cols}])
-    elif cols and engine_id is not None and cycle is not None:
-        # Build causal time-series features from rolling per-engine history
-        row = _normalize_raw_snapshot(engine_id, cycle, features)
-        buf = _engine_history[engine_id]
-        if buf and buf[-1]["cycle"] == float(cycle):
-            buf[-1] = row
-        else:
-            buf.append(row)
-        hist_df = pd.DataFrame(list(buf))
-        feat_df = build_features(hist_df, informative_sensors=INFORMATIVE_SENSORS)
-        X = feat_df.iloc[[-1]].reindex(columns=cols)
-    elif cols:
-        X = pd.DataFrame([{c: features.get(c, np.nan) for c in cols}])
+    if cycle == 1:
+        expected_cycle = 1
+        prior_rows: list[dict[str, float]] = []
+    elif not prev_rows:
+        raise InferenceValidationError(
+            {
+                "message": (
+                    f"Engine history not initialized for ({subset}, engine {engine_id}): "
+                    f"expected cycle 1, got cycle {cycle}."
+                ),
+                "expected_cycle": 1,
+                "received_cycle": cycle,
+                "subset_id": subset,
+                "engine_id": engine_id,
+            }
+        )
     else:
-        X = np.array([list(features.values())])
+        last_cycle = int(prev_rows[-1]["cycle"])
+        expected_cycle = last_cycle + 1
+        if cycle <= last_cycle:
+            raise InferenceValidationError(
+                {
+                    "message": (
+                        f"Duplicate or out-of-order cycle for ({subset}, engine {engine_id}): "
+                        f"expected cycle {expected_cycle}, got cycle {cycle}."
+                    ),
+                    "expected_cycle": expected_cycle,
+                    "received_cycle": cycle,
+                    "subset_id": subset,
+                    "engine_id": engine_id,
+                }
+            )
+        if cycle > expected_cycle:
+            raise InferenceValidationError(
+                {
+                    "message": (
+                        f"Cycle gap for ({subset}, engine {engine_id}): "
+                        f"expected cycle {expected_cycle}, got cycle {cycle}."
+                    ),
+                    "expected_cycle": expected_cycle,
+                    "received_cycle": cycle,
+                    "subset_id": subset,
+                    "engine_id": engine_id,
+                }
+            )
+        prior_rows = prev_rows
 
-    if scaler is not None:
-        X = scaler.transform(X)
+    row = _validate_features(
+        entry.required_columns,
+        features,
+        subset_id=subset,
+        engine_id=engine_id,
+        cycle=cycle,
+        expected_cycle=expected_cycle,
+    )
 
-    rul = float(model.predict(X)[0])
-    rul = round(max(rul, 0.0), 2)  # clamp: RUL cannot be negative
-    return rul, classify_risk(rul)
+    candidate_rows = [*prior_rows, row]
+    history_df = pd.DataFrame(candidate_rows, columns=entry.required_columns)
+
+    try:
+        pred_df = entry.pipeline.predict_latest(history_df)
+    except ValueError as exc:
+        raise InferenceValidationError(
+            {
+                "message": str(exc),
+                "expected_cycle": expected_cycle,
+                "received_cycle": cycle,
+                "subset_id": subset,
+                "engine_id": engine_id,
+            }
+        ) from exc
+
+    rul = float(pred_df.loc[0, "predicted_RUL"])
+    risk = classify_risk(rul)
+
+    # Commit only after validation and prediction both succeed
+    state.engine_history[key] = candidate_rows
+    state.engine_store[key] = {
+        "subset_id": subset,
+        "engine_id": engine_id,
+        "last_cycle": cycle,
+        "predicted_rul": rul,
+        "risk_level": risk,
+        "sensors": dict(features),
+    }
+
+    return subset, rul, risk

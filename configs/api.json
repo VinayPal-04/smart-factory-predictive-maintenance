@@ -1,0 +1,7 @@
+{
+  "default_subset": "FD001",
+  "risk_thresholds": {
+    "CRITICAL": 30,
+    "WARNING": 60
+  }
+}

@@ -6,6 +6,8 @@ COPY pyproject.toml README.md ./
 COPY src ./src
 RUN pip install --no-cache-dir ".[api,simulator]"
 COPY api ./api
+COPY configs ./configs
+COPY artifacts ./artifacts
 COPY simulator ./simulator
 COPY run_api.py ./
 
